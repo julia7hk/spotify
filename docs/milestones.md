@@ -40,7 +40,7 @@ No database exists yet. Tagging + ranking need one. Personal single-user scope �
 - [ ] Schema: `track` table (spotify_id, name, artist, album, album_id, duration_ms, added_at). **No `popularity` column** — Spotify stopped serving track popularity (Aug 2026); if a popularity-like signal is wanted, derive it from the user's own play counts.
 - [ ] Schema: `tag` table (track_id, key, value, source: `auto`/`manual`/`llm`, confidence)
 - [ ] Ingest the full liked-songs library (`GET /me/tracks`, paginated — was README goal #2) into `track`
-- [ ] Ingest playlists the user curates as vibe examples (incl. the existing fast-paced seed playlist)
+- [ ] Ingest playlists the user curates as vibe examples (incl. the existing fast-paced seed playlist) — *see Backlog → Playlist features, round 2 for which playlists count as vibe examples*
 - [ ] Idempotent re-sync — re-running ingestion updates, never duplicates
 
 ## Milestone 3: Enrichment Pipeline (replace dead audio-features)
@@ -91,7 +91,7 @@ M2 (storage) and M6 (ranking); the group is what seeds M6.
 - [ ] Schema: `vibe_group` (name, created_at, source: `manual`/`imported`) + `vibe_group_track` (group_id, track_id, role: `seed`/`accepted`/`rejected`/`skipped`)
 - [ ] **Feedback weighting** — explicit `rejected` = strong negative; `skipped` = **weak** negative, only bites after repeated skips of *similar* tracks (a single skip may just be "not right now", not "wrong vibe"). `accepted` = positive.
 - [ ] **Groups are a base vibe + variant sub-axes**, not a single point — e.g. "cozy" recurs but varies by `language` (Korean/English) and `obscurity` (niche vs mainstream) per session. Store the base profile; the variants are steer overrides applied at session time.
-- [ ] **Import existing playlists as candidate vibe groups** — the cold-start bootstrap (the user's current system is "more and more playlists"; those are ready-made human-curated coherent sets). Pull each playlist's tracks → seed a group.
+- [ ] **Import existing playlists as candidate vibe groups** — the cold-start bootstrap (the user's current system is "more and more playlists"; those are ready-made human-curated coherent sets). Pull each playlist's tracks → seed a group. *(See Backlog → Playlist features, round 2 for sorting playlists by kind before import.)*
 - [ ] **LLM coherence pass on import** — assess whether a playlist is one real vibe vs. a grab-bag (chronological dumps, "liked songs 2019", giant everything-lists). Coherent → good group; incoherent → offer to split into sub-vibes or keep as plain library. Playlist names + cross-playlist song overlap are free labels the LLM can read.
 - [ ] **Static groups** — user explicitly adds/removes members; do NOT auto-absorb accepted suggestions (avoids silent pollution of the definition)
 - [ ] Derive an **inferred axis profile** per group — aggregate member tags into the group's vibe vector (the shared dimensions: "these are all slow, English, indie-leaning")
@@ -178,6 +178,47 @@ Real motivating vibes to validate M6 against once it exists:
 2. **Dreamy-drift from an OST seed:** the app's seed is the **original *Reality* OST** (a real Spotify track) — the Ahn Hyo Seop cover that emotionally triggered it is a YouTube-only clip, NOT in the catalog, so the app never sees it and does NOT try to model the cover→OST leap (that happened in the user's head). From the OST seed, walk to slower-end, dreamy, **deep** English tracks. Tests **vibe drift** (target migrates off the seed) + partial acceptance (user likes only *some* of the dreamy-English pool) + growers (re-surfacing the passed-over ones later). **Design principle it establishes: seeds are Spotify-catalog only; out-of-catalog inspirations are not an input — their vibe payload collapses into the steer chips (`slower`, `dreamy`, `English`). Capturing the cover itself would need a free-text box (ruled out) or an optional one-shot session annotation the background LLM reads (backlog, not built).**
 
 ## Backlog (separate PRs)
+
+- [ ] **Playlist features, round 2 — analysis + recommendations + auto-sorting liked songs.**
+  Today the dashboard only shows playlists as a grid of covers at the bottom (`PlaylistGrid`,
+  `GET /api/playlists`). Round 2 makes the app *understand* them. Playlists were briefly
+  slated for removal in Dec 2026, but the grid stays: it costs nothing, and this builds on top of it.
+
+  **Why it's worth doing.** The owner has ~50 playlists, and many are a hand-made attempt to
+  sort Liked Songs by vibe. Their names already describe the vibe across several axes at once,
+  the same axes as the M3 tag vocabulary. That makes them free training labels:
+  - *mood + language:* "moody vibey korean love/comfort", "moody sad heartbreak english songs"
+  - *mood / setting:* "rain...", "like lofi", "midnight grass laying", "Late night car ride?", "is it summer or spring", a spring/cottagecore one
+  - *activity / energy:* "wake up !! lock in !!", "run to the beat..?!", "hype!!! - like millennials head bops"
+  - *genre / era / scene:* "korean indie", "like 2012 idol boy groups", "upbeat girl group", "nostalgic old kdrama ost", "oooold english songs", "J-POP REMAKE Project"
+  - *"sounds alike" clusters:* "they all sound the same" (1 and 2), which group songs purely by sound
+  - **not vibe sets — must not train the vibe model:** artist playlists (`@hanroro`, `@bts`, …), friend/shared and karaoke playlists (named after people or occasions), and date-stamped dumps ("6/30/2026", "june/july 2026", "ok new music 2.0").
+
+  **Preliminary feature ideas (not decided):**
+  1. **Playlist analysis.** Once M3/M4 tags exist, give each playlist an inferred vibe profile,
+     a coherence score (one real vibe, or a grab-bag?), overlap with other playlists,
+     "does it still match its name?" drift, and a list of liked songs that aren't in any vibe playlist yet.
+  2. **Playlist recommendations.** "Extend this playlist": open an imported playlist as an
+     M5.5 vibe group and run an M6 session on it. Suggestions are kept or dropped; nothing is added silently.
+  3. **Auto-sort Liked Songs into vibe playlists (the owner's main ask).** Two modes:
+     - *Into existing playlists:* use the hand-made vibe playlists as labelled examples and
+       propose which unsorted liked songs belong in each ("sort my new likes into my buckets").
+     - *New playlists:* cluster liked songs on the tag axes into new vibe groups, and have
+       the background LLM name each one in the owner's own naming style.
+
+     In both modes the user reviews before anything is written. Write to **new** playlists
+     (M8) instead of editing hand-made ones, in line with the static-groups rule in M5.5.
+
+  **Prerequisites / open questions:**
+  - `playlist-read-private` is already granted. Add `playlist-read-collaborative` for the
+    shared friend playlists; writing needs `playlist-modify-private` (M8).
+  - Depends on M2 (storage) and M3/M4 (tags). Without tags there's nothing to analyse beyond names.
+  - The grid only reads the playlist *list*. Reading each playlist's *tracks* is new, so
+    re-check that endpoint first: Feb 2026 Dev Mode renamed or restricted some playlist
+    endpoints, and simplified playlists have no `tracks.total` (Aug 2026).
+  - Step 1 is classifying each playlist's *kind* (vibe / activity / genre-era / artist /
+    social / date-dump), from the name plus the LLM coherence pass (M5.5). Only the first
+    three are vibe examples.
 
 - [ ] Vocal-suppression "studying" player (README goal #3) — enhance melody/beat, quiet lyrics. Separate audio-DSP track, unrelated to the tag engine.
 - [ ] Karaoke / chorus player (README goal #3).
